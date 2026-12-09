@@ -6,11 +6,11 @@
 
   <groupId>io.github.mohamedikbel</groupId>
   <artifactId>semval4j-parent</artifactId>
-  <version>0.1.1</version>
+  <version>0.2.0</version>
   <packaging>pom</packaging>
 
   <name>SemVal4j Parent</name>
-  <description>SemVal4j — Probabilistic semantic validation for Java. Extends Jakarta Bean Validation with meaning-aware rules evaluated by Decision Models (Jev), with explicit uncertainty handling and single-call batching.</description>
+  <description>SemVal4j — Probabilistic semantic validation for Java. Extends Jakarta Bean Validation with meaning-aware rules evaluated by Decision Models (Jev), with explicit uncertainty handling, separation of semantic outcomes from technical failures, deterministic-first ordering and single-call batching.</description>
   <url>https://github.com/mohamedikbel/semval4j</url>
 
   <licenses>
@@ -49,6 +49,7 @@
     <spring-boot.version>3.3.13</spring-boot.version>
     <jakarta-validation.version>3.1.0</jakarta-validation.version>
     <hibernate-validator.version>8.0.1.Final</hibernate-validator.version>
+    <semval4j.compat.baseline>0.1.1</semval4j.compat.baseline>
   </properties>
 
   <dependencyManagement>
@@ -134,6 +135,54 @@
 
   <profiles>
     <profile>
+      <!-- JMH benchmarks and accuracy evaluation; never part of the default build or a release. -->
+      <id>benchmarks</id>
+      <modules>
+        <module>semval4j-benchmarks</module>
+      </modules>
+    </profile>
+    <profile>
+      <!-- Binary/source compatibility report against the last published release (japicmp). -->
+      <id>compat</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>com.github.siom79.japicmp</groupId>
+            <artifactId>japicmp-maven-plugin</artifactId>
+            <version>0.23.0</version>
+            <configuration>
+              <oldVersion>
+                <dependency>
+                  <groupId>${project.groupId}</groupId>
+                  <artifactId>${project.artifactId}</artifactId>
+                  <version>${semval4j.compat.baseline}</version>
+                  <type>jar</type>
+                </dependency>
+              </oldVersion>
+              <newVersion>
+                <file>
+                  <path>${project.build.directory}/${project.artifactId}-${project.version}.jar</path>
+                </file>
+              </newVersion>
+              <parameter>
+                <onlyModified>true</onlyModified>
+                <skipPomModules>true</skipPomModules>
+                <ignoreMissingOldVersion>true</ignoreMissingOldVersion>
+                <breakBuildOnBinaryIncompatibleModifications>false</breakBuildOnBinaryIncompatibleModifications>
+                <breakBuildOnSourceIncompatibleModifications>false</breakBuildOnSourceIncompatibleModifications>
+              </parameter>
+            </configuration>
+            <executions>
+              <execution>
+                <phase>verify</phase>
+                <goals><goal>cmp</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <profile>
       <id>release</id>
       <build>
         <plugins>
@@ -180,15 +229,28 @@
             </configuration>
           </plugin>
           <plugin>
+            <!-- Software bill of materials (CycloneDX) attached to each published module. -->
+            <groupId>org.cyclonedx</groupId>
+            <artifactId>cyclonedx-maven-plugin</artifactId>
+            <version>2.9.1</version>
+            <executions>
+              <execution>
+                <phase>package</phase>
+                <goals><goal>makeAggregateBom</goal></goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
             <groupId>org.sonatype.central</groupId>
             <artifactId>central-publishing-maven-plugin</artifactId>
             <version>0.7.0</version>
             <extensions>true</extensions>
             <configuration>
               <publishingServerId>central</publishingServerId>
-              <autoPublish>true</autoPublish>
+              <!-- Uploaded deployments must be published manually in the Central Portal after review. -->
+              <autoPublish>false</autoPublish>
               <skipPublishing>false</skipPublishing>
-              <excludeArtifacts>product-review-api</excludeArtifacts>
+              <excludeArtifacts>product-review-api,semval4j-benchmarks</excludeArtifacts>
             </configuration>
           </plugin>
         </plugins>

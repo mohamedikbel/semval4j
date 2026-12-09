@@ -9,3 +9,4 @@ target/
 .classpath
 .project
 .venv/
+dependency-reduced-pom.xml

@@ -3,6 +3,23 @@ semval4j:
   provider: typesafe
   api-key: ${TYPESAFE_API_KEY}
   model: jev-latest
+  # Recommended production shape. All values below are illustrative, not measured:
+  # size them from your own latency and cost measurements (see docs/benchmarks).
+  connect-timeout: 2s
+  request-timeout: 3s
+  validation:
+    order: deterministic-first   # no provider call when structural constraints fail
+  resilience:
+    max-attempts: 2              # one retry for TIMEOUT / RATE_LIMITED / UNAVAILABLE only
+    initial-backoff: 100ms
+    max-backoff: 1s
+    deadline: 5s                 # whole evaluation, retries and queueing included
+    max-concurrent-evaluations: 32
+    max-queue-wait: 100ms
+  limits:
+    max-rules: 16
+    max-state-characters: 16000
+    max-string-length: 8000
 
 spring:
   application:

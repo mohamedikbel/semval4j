@@ -1,11 +1,14 @@
 package io.semval4j.test;
 
+import io.semval4j.core.exception.SemValProviderException;
+import io.semval4j.core.model.FailureCategory;
 import io.semval4j.core.model.SemanticAnswer;
 import io.semval4j.core.model.SemanticDecisionResult;
 import io.semval4j.core.model.SemanticQuestion;
 import io.semval4j.core.model.SemanticState;
 import io.semval4j.core.provider.SemanticDecisionProvider;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,18 +30,34 @@ import java.util.concurrent.atomic.AtomicInteger;
  *         .answer("product-relevance", 0.98)
  *         .build();
  * }</pre>
+ *
+ * <p>Technical failures can be simulated to test resilience and error handling without a network:
+ *
+ * <pre>{@code
+ * FakeSemanticDecisionProvider flaky = FakeSemanticDecisionProvider.builder()
+ *         .defaultProbability(0.9)
+ *         .failFirst(2, FailureCategory.UNAVAILABLE)   // two 503-like failures, then answers
+ *         .latency(Duration.ofMillis(50))
+ *         .build();
+ * }</pre>
  */
 public final class FakeSemanticDecisionProvider implements SemanticDecisionProvider {
 
     private final Map<String, Double> answers;
     private final Double defaultProbability;
+    private final FailureCategory failure;
+    private final int failFirst;
+    private final Duration latency;
 
     private final AtomicInteger invocationCount = new AtomicInteger();
     private final List<Invocation> invocations = new CopyOnWriteArrayList<>();
 
-    private FakeSemanticDecisionProvider(Map<String, Double> answers, Double defaultProbability) {
-        this.answers = Map.copyOf(answers);
-        this.defaultProbability = defaultProbability;
+    private FakeSemanticDecisionProvider(Builder builder) {
+        this.answers = Map.copyOf(builder.answers);
+        this.defaultProbability = builder.defaultProbability;
+        this.failure = builder.failure;
+        this.failFirst = builder.failFirst;
+        this.latency = builder.latency;
     }
 
     /**
@@ -55,8 +74,19 @@ public final class FakeSemanticDecisionProvider implements SemanticDecisionProvi
 
     @Override
     public SemanticDecisionResult evaluate(SemanticState state, List<SemanticQuestion> questions) {
-        invocationCount.incrementAndGet();
+        int call = invocationCount.incrementAndGet();
         invocations.add(new Invocation(state, questions));
+        if (!latency.isZero()) {
+            try {
+                Thread.sleep(latency);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SemValProviderException("Fake provider interrupted", FailureCategory.CANCELLED, e);
+            }
+        }
+        if (failure != null && (failFirst == 0 || call <= failFirst)) {
+            throw new SemValProviderException("Simulated provider failure", failure);
+        }
 
         List<SemanticAnswer> answers = new ArrayList<>(questions.size());
         for (SemanticQuestion question : questions) {
@@ -106,6 +136,9 @@ public final class FakeSemanticDecisionProvider implements SemanticDecisionProvi
 
         private final Map<String, Double> answers = new LinkedHashMap<>();
         private Double defaultProbability;
+        private FailureCategory failure;
+        private int failFirst;
+        private Duration latency = Duration.ZERO;
 
         private Builder() {
         }
@@ -123,11 +156,38 @@ public final class FakeSemanticDecisionProvider implements SemanticDecisionProvi
             return this;
         }
 
+        /** Every call fails with a {@code SemValProviderException} of the given category. */
+        public Builder alwaysFail(FailureCategory category) {
+            this.failure = Objects.requireNonNull(category, "category must not be null");
+            this.failFirst = 0;
+            return this;
+        }
+
+        /** The first {@code calls} calls fail with the given category; later calls answer normally. */
+        public Builder failFirst(int calls, FailureCategory category) {
+            if (calls < 1) {
+                throw new IllegalArgumentException("calls must be >= 1");
+            }
+            this.failure = Objects.requireNonNull(category, "category must not be null");
+            this.failFirst = calls;
+            return this;
+        }
+
+        /** Simulated latency added to every call (interruptible). */
+        public Builder latency(Duration latency) {
+            Objects.requireNonNull(latency, "latency must not be null");
+            if (latency.isNegative()) {
+                throw new IllegalArgumentException("latency must not be negative");
+            }
+            this.latency = latency;
+            return this;
+        }
+
         /**
          * @return a ready-to-use fake provider with the configured answers
          */
         public FakeSemanticDecisionProvider build() {
-            return new FakeSemanticDecisionProvider(answers, defaultProbability);
+            return new FakeSemanticDecisionProvider(this);
         }
 
         private static double checkProbability(double probability) {

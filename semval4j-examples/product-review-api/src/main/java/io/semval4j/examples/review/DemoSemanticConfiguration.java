@@ -33,15 +33,43 @@ public class DemoSemanticConfiguration {
     }
 
     /**
-     * Deterministic demo "model": sentiment is deemed consistent for ratings
-     * {@code >= 4} (0.97) and inconsistent below (0.04); relevance always passes.
-     * Shared with the integration tests so the scenario never drifts.
+     * Deterministic demo "model" shared with the integration tests so the scenarios never drift.
+     * It is a keyword stand-in for a Decision Model, not a real one:
+     * <ul>
+     *   <li>{@code rating-consistency}: 0.97 for ratings {@code >= 4}, else 0.04;</li>
+     *   <li>{@code category-match}: 0.50 if the description contains "maybe", 0.95 if it mentions travel
+     *   words and the category is TRAVEL, else 0.05;</li>
+     *   <li>{@code summary-details-consistency}: 0.03 if the details contain "contradiction", else 0.95;</li>
+     *   <li>{@code constructive} / {@code on-topic}: 0.02 for "spam", 0.50 for "maybe", else 0.96;</li>
+     *   <li>any other rule: 0.98.</li>
+     * </ul>
      */
     public static double demoProbability(String ruleId, SemanticState state) {
-        if ("rating-consistency".equals(ruleId)) {
-            Object rating = state.values().get("rating");
-            return rating instanceof Number n && n.intValue() >= 4 ? 0.97 : 0.04;
-        }
-        return 0.98;
+        return switch (ruleId) {
+            case "rating-consistency" -> {
+                Object rating = state.values().get("rating");
+                yield rating instanceof Number n && n.intValue() >= 4 ? 0.97 : 0.04;
+            }
+            case "category-match" -> {
+                String description = text(state, "description");
+                if (description.contains("maybe")) {
+                    yield 0.50;
+                }
+                boolean travelWords = description.contains("taxi") || description.contains("flight")
+                        || description.contains("train");
+                yield travelWords && "TRAVEL".equals(state.values().get("category")) ? 0.95 : 0.05;
+            }
+            case "summary-details-consistency" -> text(state, "details").contains("contradiction") ? 0.03 : 0.95;
+            case "constructive", "on-topic" -> {
+                String content = text(state, "message") + " " + text(state, "body");
+                yield content.contains("spam") ? 0.02 : content.contains("maybe") ? 0.50 : 0.96;
+            }
+            default -> 0.98;
+        };
+    }
+
+    private static String text(SemanticState state, String key) {
+        Object value = state.values().get(key);
+        return value == null ? "" : value.toString().toLowerCase(java.util.Locale.ROOT);
     }
 }

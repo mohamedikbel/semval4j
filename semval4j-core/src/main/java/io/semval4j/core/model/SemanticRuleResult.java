@@ -7,7 +7,8 @@ import java.util.Objects;
  * application of the {@code UncertainPolicy}.
  *
  * @param rule        the rule that was evaluated
- * @param probability YES probability returned by the provider
+ * @param probability score returned by the provider for YES, in [0, 1]; a provider-reported
+ *                    score, not a calibrated probability unless the provider documents it
  * @param outcome     threshold classification of the probability
  * @param passed      whether the rule passed after applying the uncertainty policy
  */
@@ -20,5 +21,14 @@ public record SemanticRuleResult(
     public SemanticRuleResult {
         Objects.requireNonNull(rule, "rule must not be null");
         Objects.requireNonNull(outcome, "outcome must not be null");
+    }
+
+    /**
+     * Alias of {@link #probability()} with a name that does not suggest calibration.
+     *
+     * @return the raw provider-reported score
+     */
+    public double score() {
+        return probability;
     }
 }

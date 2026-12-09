@@ -1,32 +1,43 @@
 package io.semval4j.spring;
 
+import io.semval4j.core.engine.SemanticEvaluationListener;
 import io.semval4j.core.engine.SemanticValidationEngine;
 import io.semval4j.core.exception.SemValConfigurationException;
 import io.semval4j.core.provider.SemanticDecisionProvider;
 import io.semval4j.jakarta.SemanticEngines;
+import io.semval4j.jakarta.SemanticValidator;
 import io.semval4j.typesafe.TypeSafeSemanticProvider;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
-import org.springframework.beans.factory.DisposableBean;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 
 /**
  * Wires SemVal4j into a Spring Boot application.
  *
  * <ul>
  *   <li>Creates a default {@link SemanticDecisionProvider} unless the application
- *   provides its own bean (back-off).</li>
- *   <li>Creates the {@link SemanticValidationEngine} and publishes it so the
+ *   provides its own bean (back-off). No connection is opened at startup.</li>
+ *   <li>Creates the {@link SemanticValidationEngine} with the configured limits and resilience
+ *   policy, every {@link SemanticEvaluationListener} bean, and publishes it so the
  *   Jakarta {@code ConstraintValidator} picks it up under {@code @Valid}.</li>
+ *   <li>Exposes a programmatic {@link SemanticValidator} for application services.</li>
+ *   <li>Optionally makes Spring MVC validation deterministic-first and records Micrometer metrics.</li>
  *   <li>Fails fast at startup when the provider is enabled but required
- *   credentials are missing.</li>
+ *   credentials are missing, or when limits / resilience settings are inconsistent.</li>
  * </ul>
  */
-@AutoConfiguration
+@AutoConfiguration(afterName = {
+        "org.springframework.boot.autoconfigure.validation.ValidationAutoConfiguration",
+        "org.springframework.boot.actuate.autoconfigure.metrics.CompositeMeterRegistryAutoConfiguration"
+})
 @EnableConfigurationProperties(SemVal4jProperties.class)
 @ConditionalOnProperty(prefix = "semval4j", name = "enabled", havingValue = "true")
+@Import({SemVal4jMetricsConfiguration.class, SemVal4jWebMvcConfiguration.class})
 public class SemVal4jAutoConfiguration {
 
     @Bean
@@ -41,7 +52,10 @@ public class SemVal4jAutoConfiguration {
             case "typesafe" -> {
                 TypeSafeSemanticProvider.Builder builder = TypeSafeSemanticProvider.builder()
                         .apiKey(properties.apiKey())
-                        .model(properties.model());
+                        .model(properties.model())
+                        .connectTimeout(properties.connectTimeout())
+                        .requestTimeout(properties.requestTimeout())
+                        .allowInsecureHttp(properties.allowInsecureHttp());
                 if (properties.baseUrl() != null && !properties.baseUrl().isBlank()) {
                     builder.baseUrl(properties.baseUrl());
                 }
@@ -59,8 +73,21 @@ public class SemVal4jAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    SemanticValidationEngine semanticValidationEngine(SemanticDecisionProvider provider) {
-        return new SemanticValidationEngine(provider);
+    SemanticValidationEngine semanticValidationEngine(SemanticDecisionProvider provider,
+                                                      SemVal4jProperties properties,
+                                                      ObjectProvider<SemanticEvaluationListener> listeners) {
+        SemanticValidationEngine.Builder builder = SemanticValidationEngine.builder(provider)
+                .limits(properties.limits().toLimits())
+                .resilience(properties.resilience().toPolicy());
+        listeners.orderedStream().forEach(builder::listener);
+        return builder.build();
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    SemanticValidator semanticValidator(SemanticValidationEngine engine,
+                                        ObjectProvider<jakarta.validation.Validator> validator) {
+        return new SemanticValidator(engine, validator.getIfUnique());
     }
 
     @Bean

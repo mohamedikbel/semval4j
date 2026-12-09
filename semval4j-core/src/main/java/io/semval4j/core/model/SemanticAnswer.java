@@ -14,7 +14,7 @@ public record SemanticAnswer(String id, double probability, DecisionOutcome outc
         if (id == null || id.isBlank()) {
             throw new IllegalArgumentException("answer id must not be blank");
         }
-        if (probability < 0.0 || probability > 1.0 || Double.isNaN(probability)) {
+        if (!Double.isFinite(probability) || probability < 0.0 || probability > 1.0) {
             throw new IllegalArgumentException("probability must be between 0 and 1, got " + probability);
         }
     }

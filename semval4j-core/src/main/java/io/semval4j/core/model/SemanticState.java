@@ -1,5 +1,7 @@
 package io.semval4j.core.model;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -8,12 +10,17 @@ import java.util.Objects;
  *
  * <p>The state is serialized once and shared by every semantic question of the
  * object, so all rules are evaluated against exactly the same data.
+ *
+ * <p>Values may be {@code null} (a property without a value); keys may not.
+ * Iteration order of the given map is preserved.
  */
 public record SemanticState(Map<String, Object> values) {
 
     public SemanticState {
         Objects.requireNonNull(values, "values must not be null");
-        values = Map.copyOf(values);
+        Map<String, Object> copy = new LinkedHashMap<>();
+        values.forEach((key, value) -> copy.put(Objects.requireNonNull(key, "state keys must not be null"), value));
+        values = Collections.unmodifiableMap(copy);
     }
 
     /**

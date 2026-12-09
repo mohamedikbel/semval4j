@@ -16,6 +16,9 @@ import java.util.Objects;
  * {@code "https://openrouter.ai"} and {@link Builder#decisionsPath(String)} with
  * {@code "/api/alpha/decisions"}, and use model {@code "typesafe/jev-1.13"}.
  *
+ * <p>Each validated object costs one HTTP request (plus engine retries, if configured). The provider
+ * opens no connection at construction time.
+ *
  * <pre>{@code
  * SemanticDecisionProvider provider = TypeSafeSemanticProvider.builder()
  *         .apiKey(System.getenv("TYPESAFE_API_KEY"))
@@ -29,6 +32,9 @@ public final class TypeSafeSemanticProvider {
 
     /** System One API path appended to the base URL. */
     public static final String DECISIONS_PATH = "/v1/systemone";
+
+    /** Provider name reported in results, reports and metrics. */
+    public static final String PROVIDER_NAME = "typesafe";
 
     /** Default decision model identifier. */
     public static final String DEFAULT_MODEL = "jev-latest";
@@ -52,6 +58,7 @@ public final class TypeSafeSemanticProvider {
         private String decisionsPath = DECISIONS_PATH;
         private Duration connectTimeout = Duration.ofSeconds(5);
         private Duration requestTimeout = Duration.ofSeconds(10);
+        private boolean allowInsecureHttp;
 
         private Builder() {
         }
@@ -80,13 +87,22 @@ public final class TypeSafeSemanticProvider {
             return this;
         }
 
-        /** HTTP connect timeout, default 5 seconds. */
+        /** HTTP connect timeout, default 5 seconds (illustrative default, not derived from measurements). */
         public Builder connectTimeout(Duration connectTimeout) {
             this.connectTimeout = Objects.requireNonNull(connectTimeout);
             return this;
         }
 
-        /** HTTP request timeout, default 10 seconds. */
+        /**
+         * Allows a plain {@code http://} base URL for a non-loopback host. Off by default because the
+         * API key would be sent unencrypted; loopback addresses (tests, local gateways) are always allowed.
+         */
+        public Builder allowInsecureHttp(boolean allowInsecureHttp) {
+            this.allowInsecureHttp = allowInsecureHttp;
+            return this;
+        }
+
+        /** HTTP request timeout, default 10 seconds (illustrative default, not derived from measurements). */
         public Builder requestTimeout(Duration requestTimeout) {
             this.requestTimeout = Objects.requireNonNull(requestTimeout);
             return this;
@@ -94,13 +110,15 @@ public final class TypeSafeSemanticProvider {
 
         /**
          * @return a ready-to-use {@link SemanticDecisionProvider}
-         * @throws io.semval4j.core.exception.SemValProviderException when the API key is missing
+         * @throws io.semval4j.core.exception.SemValProviderException      when the API key is missing
+         * @throws io.semval4j.core.exception.SemValConfigurationException when the endpoint or a timeout is invalid
          */
         public SemanticDecisionProvider build() {
             return new LangChain4jDecisionProvider(
                     new TypeSafeJevDecisionModel(baseUrl, apiKey, model, connectTimeout, requestTimeout,
-                            decisionsPath),
-                    model);
+                            decisionsPath, allowInsecureHttp),
+                    model,
+                    PROVIDER_NAME);
         }
     }
 }

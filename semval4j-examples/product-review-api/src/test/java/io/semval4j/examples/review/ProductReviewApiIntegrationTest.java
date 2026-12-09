@@ -1,10 +1,5 @@
 package io.semval4j.examples.review;
 
-import io.semval4j.core.model.SemanticAnswer;
-import io.semval4j.core.model.SemanticDecisionResult;
-import io.semval4j.core.model.SemanticQuestion;
-import io.semval4j.core.model.SemanticState;
-import io.semval4j.core.provider.SemanticDecisionProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,17 +11,16 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * End-to-end proof: {@code @Valid} triggers semantic validation through the
- * starter, with a deterministic offline provider - no API key, no network.
+ * End-to-end proof with the example's recommended configuration
+ * ({@code semval4j.validation.order=deterministic-first}, see application.yml):
+ * {@code @Valid} triggers semantic validation through the starter, with a deterministic
+ * offline provider - no API key, no network.
  */
 @SpringBootTest(properties = {
         "semval4j.enabled=true",
@@ -40,15 +34,15 @@ class ProductReviewApiIntegrationTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private CountingTestProvider provider;
+    private CountingScenarioProvider provider;
 
     @BeforeEach
     void resetCounter() {
-        provider.invocations().set(0);
+        provider.reset();
     }
 
     @Test
-    void oneStarReviewWithPositiveTextIsRejected() throws Exception {
+    void oneStarReviewWithPositiveTextIsSemanticallyRejected() throws Exception {
         mockMvc.perform(post("/reviews")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -58,7 +52,7 @@ class ProductReviewApiIntegrationTest {
                                   "comment": "Excellent phone, fast, great screen, I recommend it!"
                                 }
                                 """))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.errors[0]").value(org.hamcrest.Matchers.containsString("rating-consistency")));
     }
 
@@ -77,7 +71,7 @@ class ProductReviewApiIntegrationTest {
     }
 
     @Test
-    void structurallyInvalidPayloadIsRejectedAndReportsBothKindsOfErrors() throws Exception {
+    void structurallyInvalidPayloadIsRejectedWithoutAnyProviderCall() throws Exception {
         mockMvc.perform(post("/reviews")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -88,11 +82,23 @@ class ProductReviewApiIntegrationTest {
                                 }
                                 """))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.errors.length()").value(4))
-                .andExpect(jsonPath("$.errors", org.hamcrest.Matchers.hasItem(
-                        org.hamcrest.Matchers.containsString("rating-consistency"))));
+                .andExpect(jsonPath("$.errors.length()").value(3))
+                .andExpect(jsonPath("$.errors", org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem(
+                        org.hamcrest.Matchers.containsString("rating-consistency")))));
 
-        assertThat(provider.invocations()).hasValue(1);
+        assertThat(provider.calls()).isZero();
+    }
+
+    @Test
+    void missingFieldIsAStructuralErrorNotAServerError() throws Exception {
+        mockMvc.perform(post("/reviews")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "product": "Samsung Galaxy S26", "rating": 4 }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        assertThat(provider.calls()).isZero();
     }
 
     @Test
@@ -108,30 +114,7 @@ class ProductReviewApiIntegrationTest {
                                 """))
                 .andExpect(status().isNoContent());
 
-        assertThat(provider.invocations()).hasValue(1);
-    }
-
-    /**
-     * Deterministic offline provider reusing the demo scenario
-     * ({@link DemoSemanticConfiguration#demoProbability}); counts invocations
-     * so tests can prove batching.
-     */
-    static final class CountingTestProvider implements SemanticDecisionProvider {
-
-        private final AtomicInteger invocations = new AtomicInteger();
-
-        @Override
-        public SemanticDecisionResult evaluate(SemanticState state, List<SemanticQuestion> questions) {
-            invocations.incrementAndGet();
-            List<SemanticAnswer> answers = questions.stream()
-                    .map(q -> new SemanticAnswer(q.id(), DemoSemanticConfiguration.demoProbability(q.id(), state), null))
-                    .toList();
-            return new SemanticDecisionResult(answers, "test", "test-1");
-        }
-
-        AtomicInteger invocations() {
-            return invocations;
-        }
+        assertThat(provider.calls()).isEqualTo(1);
     }
 
     @TestConfiguration
@@ -139,8 +122,8 @@ class ProductReviewApiIntegrationTest {
 
         @Bean
         @Primary
-        CountingTestProvider countingTestProvider() {
-            return new CountingTestProvider();
+        CountingScenarioProvider countingScenarioProvider() {
+            return new CountingScenarioProvider();
         }
     }
 }
